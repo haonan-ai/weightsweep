@@ -131,6 +131,14 @@ def _walk_into(target: Path, metrics: TreeMetrics) -> None:
                         if not _symlink_target_exists(Path(entry.path)):
                             metrics.broken_symlinks.append(entry.path)
                     elif stat.S_ISREG(emode):
+                        if est.st_nlink == 0 or est.st_ino == 0:
+                            # On Windows, DirEntry.stat() uses cached WIN32_FIND_DATA where
+                            # st_nlink is 0; os.lstat() queries GetFileInformationByHandle
+                            # for true NTFS hardlink count (nNumberOfLinks), st_dev, and st_ino.
+                            try:
+                                est = os.lstat(entry.path)
+                            except OSError:
+                                pass
                         _record_stat(est, metrics)
                     elif stat.S_ISDIR(emode):
                         if est.st_mtime > metrics._latest_dir_mtime:
