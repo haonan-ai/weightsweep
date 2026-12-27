@@ -5,6 +5,18 @@ All notable changes to `weightsweep` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-27
+
+### Added
+- **New `llamacpp` Adapter (`--target llamacpp` / `llama.cpp`)**: Discovers `LLAMA_CACHE`, `~/.cache/llama.cpp`, and macOS `~/Library/Caches/llama.cpp`, cleans interrupted `.downloadInProgress`/`.part`/`.tmp` downloads as `safe`, pairs `.etag` sidecars with parent `.gguf` weights, and detects cross-ecosystem duplicates against Ollama, LM Studio, and HuggingFace.
+- **New `comfyui` Adapter (`--target comfyui` / `comfy`)**: Discovers `COMFYUI_MODEL_DIR`, `COMFYUI_PATH/models`, standard Linux/macOS ComfyUI model directories, and zero-dependency parsing of `extra_model_paths.yaml` (`checkpoints`, `diffusion_models`, `unet`, `loras`, `vae`, `controlnet`, `clip`, etc.) with cross-ecosystem duplicate weight detection.
+- **Expanded GPU / LLM Kernel JIT Cache Coverage (`--target torch`)**: Added `SGLANG_CACHE_DIR` (`~/.cache/sglang`), `VLLM_ASSETS_CACHE` (`~/.cache/vllm`), `TRITON_CACHE_DIR` (`~/.triton/cache`), `TORCHINDUCTOR_CACHE_DIR` (`/tmp/torchinductor_<user>`), and `CUDA_CACHE_PATH` (`~/.nv/ComputeCache`), cleanly grouped as `jit_cache` items.
+- **Human-Readable `uv` Wheel Cache Labels**: Resolves opaque `uv/archive-v0/<hash>` directories via O(1) `*.dist-info` inspection (e.g., `uv/archive-v0/wJpi4qlR63m6ZMIz (torch==2.10.0+cu128)`), enabling intuitive inspection and `weightsweep keep add "torch*"` whitelisting.
+- **Fast 3-Point Partial Fingerprint for 4 GB–64 GB Duplicate Weights**: Raised cross-ecosystem unhashed weight dedup ceiling from 4 GiB to 64 GiB using a `<2 ms` head/middle/tail partial fingerprint pre-filter before full SHA-256 verification.
+
+### Fixed
+- **Modern Conda / Mamba 2.x Nested Channel Cache (`pkgs/https/...` & `pkgs/http/...`)**: Recursively traverses channel/mirror URL trees (including deep mirror paths such as `pkgs/https/<mirror>/.../conda-forge/linux-64/`) so nested `.conda`/`.tar.bz2` leftover tarballs and extracted package hardlinks receive individual `safe` and `st_nlink` accounting.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

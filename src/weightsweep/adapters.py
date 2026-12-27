@@ -4,8 +4,11 @@ PyTorch/Whisper/vLLM/ModelScope, Conda/Mamba, uv/pip, and developer package cach
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
+import re
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,18 +24,53 @@ from weightsweep.fs_safety import (
 from weightsweep.models import AuditFinding, CacheItem, EcosystemSummary
 from weightsweep.units import extract_quantization, format_size, normalize_model_family
 
-ALL_TARGETS: tuple[str, ...] = ("hf", "ollama", "lmstudio", "torch", "conda", "uv", "pip", "dev")
+ALL_TARGETS: tuple[str, ...] = (
+    "hf",
+    "ollama",
+    "lmstudio",
+    "llamacpp",
+    "comfyui",
+    "torch",
+    "conda",
+    "uv",
+    "pip",
+    "dev",
+)
 
 ECOSYSTEM_DISPLAY_NAMES: dict[str, str] = {
     "hf": "HuggingFace Hub & Xet",
     "ollama": "Ollama Model Store",
     "lmstudio": "LM Studio Models",
-    "torch": "PyTorch / Whisper / vLLM",
+    "llamacpp": "llama.cpp Model Cache",
+    "comfyui": "ComfyUI Models",
+    "torch": "PyTorch / vLLM / SGLang / JIT",
     "conda": "Conda / Mamba Packages",
     "uv": "uv Python Cache",
     "pip": "pip Wheel & HTTP Cache",
     "dev": "Dev Caches (npm / Cargo / Playwright)",
 }
+
+_COMFYUI_MODEL_SUBDIRS: frozenset[str] = frozenset(
+    {
+        "checkpoints",
+        "diffusion_models",
+        "unet",
+        "loras",
+        "vae",
+        "controlnet",
+        "clip",
+        "clip_vision",
+        "text_encoders",
+        "embeddings",
+        "upscale_models",
+        "style_models",
+        "ipadapter",
+        "animatediff_models",
+    }
+)
+_JIT_CACHE_ROOT_NAMES: frozenset[str] = frozenset(
+    {"vllm", "sglang", "flashinfer", "ComputeCache", "cache"}
+)
 
 
 @dataclass
@@ -54,10 +92,19 @@ def parse_targets(raw: str | None) -> list[str]:
         "lms": "lmstudio",
         "lmstudio": "lmstudio",
         "lm-studio": "lmstudio",
+        "llamacpp": "llamacpp",
+        "llama.cpp": "llamacpp",
+        "llama": "llamacpp",
+        "comfyui": "comfyui",
+        "comfy": "comfyui",
         "torch": "torch",
         "pytorch": "torch",
         "whisper": "torch",
         "vllm": "torch",
+        "sglang": "torch",
+        "triton": "torch",
+        "cuda": "torch",
+        "jit": "torch",
         "conda": "conda",
         "mamba": "conda",
         "miniforge": "conda",
@@ -122,6 +169,33 @@ def discover_ecosystem_roots(
                         b / "lmstudio" / "models",
                     ]
                 )
+            elif target == "llamacpp":
+                cands.extend(
+                    [
+                        b / ".cache" / "llama.cpp",
+                        b / "llama.cpp",
+                        b / "Library" / "Caches" / "llama.cpp",
+                    ]
+                )
+            elif target == "comfyui":
+                cands.extend(
+                    [
+                        b / "ComfyUI" / "models",
+                        b / "comfyui" / "models",
+                        b / ".config" / "ComfyUI" / "models",
+                        b / "Library" / "Application Support" / "ComfyUI" / "models",
+                    ]
+                )
+                for yaml_candidate in (
+                    b / "ComfyUI" / "extra_model_paths.yaml",
+                    b / "comfyui" / "extra_model_paths.yaml",
+                    b / "extra_model_paths.yaml",
+                ):
+                    cands.extend(_parse_comfyui_extra_model_paths(yaml_candidate))
+                if (b / "models").is_dir() and _looks_like_comfyui_models_dir(b / "models"):
+                    cands.append(b / "models")
+                if _looks_like_comfyui_models_dir(b):
+                    cands.append(b)
             elif target == "torch":
                 cands.extend(
                     [
@@ -131,9 +205,13 @@ def discover_ecosystem_roots(
                         b / "whisper",
                         b / ".cache" / "vllm",
                         b / "vllm",
+                        b / ".cache" / "sglang",
+                        b / "sglang",
                         b / ".cache" / "modelscope",
                         b / "modelscope",
                         b / ".cache" / "flashinfer",
+                        b / ".triton" / "cache",
+                        b / ".nv" / "ComputeCache",
                     ]
                 )
             elif target == "conda":
@@ -205,16 +283,64 @@ def discover_ecosystem_roots(
         cands.extend([home / ".lmstudio" / "models", xdg_cache / "lm-studio" / "models"])
         return _prune_nested_paths([p for p in _dedup_existing_or_candidate_paths(cands) if p.exists()])
 
+    if target == "llamacpp":
+        cands = []
+        if environ.get("LLAMA_CACHE"):
+            cands.append(Path(environ["LLAMA_CACHE"]).expanduser())
+        else:
+            cands.extend([xdg_cache / "llama.cpp", home / "Library" / "Caches" / "llama.cpp"])
+        return _prune_nested_paths([p for p in _dedup_existing_or_candidate_paths(cands) if p.exists()])
+
+    if target == "comfyui":
+        cands = []
+        if environ.get("COMFYUI_MODEL_DIR"):
+            cands.append(Path(environ["COMFYUI_MODEL_DIR"]).expanduser())
+        if environ.get("COMFYUI_PATH"):
+            cp = Path(environ["COMFYUI_PATH"]).expanduser()
+            cands.append(cp / "models")
+            cands.extend(_parse_comfyui_extra_model_paths(cp / "extra_model_paths.yaml"))
+        default_comfy_bases = [
+            home / "ComfyUI",
+            home / "comfyui",
+            home / ".config" / "ComfyUI",
+            home / "Library" / "Application Support" / "ComfyUI",
+        ]
+        for cb in default_comfy_bases:
+            cands.append(cb / "models")
+            cands.extend(_parse_comfyui_extra_model_paths(cb / "extra_model_paths.yaml"))
+        return _prune_nested_paths([p for p in _dedup_existing_or_candidate_paths(cands) if p.exists()])
+
     if target == "torch":
         cands = []
         if environ.get("TORCH_HOME"):
             cands.append(Path(environ["TORCH_HOME"]).expanduser())
         else:
             cands.append(xdg_cache / "torch")
+        if environ.get("VLLM_ASSETS_CACHE"):
+            cands.append(Path(environ["VLLM_ASSETS_CACHE"]).expanduser())
+        else:
+            cands.append(xdg_cache / "vllm")
+        if environ.get("SGLANG_CACHE_DIR"):
+            cands.append(Path(environ["SGLANG_CACHE_DIR"]).expanduser())
+        else:
+            cands.append(xdg_cache / "sglang")
+        if environ.get("TRITON_CACHE_DIR"):
+            cands.append(Path(environ["TRITON_CACHE_DIR"]).expanduser())
+        else:
+            cands.append(home / ".triton" / "cache")
+        if environ.get("CUDA_CACHE_PATH"):
+            cands.append(Path(environ["CUDA_CACHE_PATH"]).expanduser())
+        else:
+            cands.append(home / ".nv" / "ComputeCache")
+        if environ.get("TORCHINDUCTOR_CACHE_DIR"):
+            cands.append(Path(environ["TORCHINDUCTOR_CACHE_DIR"]).expanduser())
+        elif home_dir is None:
+            inductor_tmp = _default_torchinductor_tmp_dir()
+            if inductor_tmp is not None:
+                cands.append(inductor_tmp)
         cands.extend(
             [
                 xdg_cache / "whisper",
-                xdg_cache / "vllm",
                 xdg_cache / "modelscope",
                 xdg_cache / "flashinfer",
             ]
@@ -331,6 +457,10 @@ def scan_ecosystem(
         _scan_ollama(roots, items, findings, item_inodes, global_locks)
     elif target == "lmstudio":
         _scan_lmstudio(roots, items, findings, item_inodes, global_locks)
+    elif target == "llamacpp":
+        _scan_llamacpp(roots, items, findings, item_inodes, global_locks)
+    elif target == "comfyui":
+        _scan_comfyui(roots, items, findings, item_inodes, global_locks)
     elif target == "torch":
         _scan_torch_family(roots, items, findings, item_inodes, global_locks)
     elif target == "conda":
@@ -1219,8 +1349,276 @@ def _scan_lmstudio(
 
 
 # ---------------------------------------------------------------------------
-# 4. PyTorch / Whisper / vLLM / ModelScope / FlashInfer Adapter
+# 3b. llama.cpp (`~/.cache/llama.cpp`) Adapter
 # ---------------------------------------------------------------------------
+
+
+def _scan_llamacpp(
+    roots: list[Path],
+    items: list[CacheItem],
+    findings: list[AuditFinding],
+    item_inodes: dict[str, dict[tuple[int, int], tuple[int, int, int]]],
+    global_locks: dict[tuple[int, int], set[int]],
+) -> None:
+    del global_locks
+    for root in roots:
+        all_files = sorted(_safe_rglob_files(root))
+        file_set = {str(p) for p in all_files}
+        for fpath in all_files:
+            lower = fpath.name.lower()
+            # Skip tiny `.etag` sidecars when paired with their parent model file
+            if lower.endswith(".etag") and str(fpath)[:-5] in file_set:
+                continue
+            rel = fpath.relative_to(root)
+            fm = measure_path(fpath)
+            if fm.logical_bytes == 0 and fm.file_count == 0:
+                continue
+            is_partial = lower.endswith(
+                (".downloadinprogress", ".part", ".partial", ".incomplete", ".tmp")
+            )
+            if is_partial:
+                _register_item(
+                    CacheItem(
+                        ecosystem="llamacpp",
+                        item_id=f"llamacpp:partial:{fpath}",
+                        label=f"llama.cpp/{rel}",
+                        path=str(fpath),
+                        kind="partial",
+                        safety="safe",
+                        logical_bytes=fm.logical_bytes,
+                        physical_bytes=fm.physical_bytes,
+                        reclaimable_bytes=fm.reclaimable_bytes,
+                        file_count=1,
+                        mtime=fm.latest_mtime,
+                        atime=fm.latest_atime,
+                        notes="Interrupted llama.cpp HuggingFace download",
+                    ),
+                    fm,
+                    items,
+                    item_inodes,
+                )
+                findings.append(
+                    AuditFinding(
+                        severity="warning",
+                        code="LLAMACPP_PARTIAL_DOWNLOAD",
+                        ecosystem="llamacpp",
+                        title=f"Incomplete llama.cpp download {rel} ({format_size(fm.physical_bytes)})",
+                        path=str(fpath),
+                        reclaimable_bytes=fm.reclaimable_bytes,
+                        recommendation="Run `weightsweep clean --target llamacpp --safe-only --apply` to remove.",
+                    )
+                )
+            else:
+                targets = [str(fpath)]
+                etag_sidecar = Path(f"{fpath}.etag")
+                if str(etag_sidecar) in file_set:
+                    targets.append(str(etag_sidecar))
+                is_weight = lower.endswith((".gguf", ".bin", ".safetensors"))
+                _register_item(
+                    CacheItem(
+                        ecosystem="llamacpp",
+                        item_id=f"llamacpp:model:{fpath}",
+                        label=f"llama.cpp/{rel}",
+                        path=str(fpath),
+                        kind="model" if is_weight else "cache_dir",
+                        safety="cache",
+                        logical_bytes=fm.logical_bytes,
+                        physical_bytes=fm.physical_bytes,
+                        reclaimable_bytes=fm.reclaimable_bytes,
+                        file_count=len(targets),
+                        mtime=fm.latest_mtime,
+                        atime=fm.latest_atime,
+                        model_family=normalize_model_family(fpath.stem) if is_weight else None,
+                        quantization=extract_quantization(fpath.name) if is_weight else None,
+                        delete_targets=targets,
+                    ),
+                    fm,
+                    items,
+                    item_inodes,
+                )
+
+
+# ---------------------------------------------------------------------------
+# 3c. ComfyUI (`models/` & `extra_model_paths.yaml`) Adapter
+# ---------------------------------------------------------------------------
+
+
+def _looks_like_comfyui_models_dir(directory: Path) -> bool:
+    if not directory.is_dir():
+        return False
+    hits = 0
+    for child in _safe_iterdir(directory):
+        if child.is_dir() and child.name.lower() in _COMFYUI_MODEL_SUBDIRS:
+            hits += 1
+            if hits >= 2:
+                return True
+    return False
+
+
+def _parse_comfyui_extra_model_paths(yaml_path: Path) -> list[Path]:
+    """Zero-dependency conservative parser for ComfyUI `extra_model_paths.yaml`."""
+    if not yaml_path.is_file():
+        return []
+    try:
+        raw = yaml_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
+
+    found: list[Path] = []
+    current_base: Path | None = None
+    in_block = False
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0 and stripped.endswith(":"):
+            current_base = None
+            in_block = True
+            continue
+        if not in_block:
+            continue
+        m = re.match(r"^([A-Za-z0-9_.-]+)\s*:\s*(.*)$", stripped)
+        if not m:
+            continue
+        key, val = m.group(1).strip().lower(), m.group(2).strip().strip("'\"")
+        if not val or val.startswith("|") or val.startswith(">"):
+            continue
+        if key == "base_path":
+            bp = Path(val).expanduser()
+            current_base = bp if bp.is_absolute() else (yaml_path.parent / bp)
+            if current_base.is_dir() and _looks_like_comfyui_models_dir(current_base):
+                found.append(current_base)
+        elif key in _COMFYUI_MODEL_SUBDIRS:
+            p = Path(val).expanduser()
+            resolved = p if p.is_absolute() else ((current_base / p) if current_base else (yaml_path.parent / p))
+            if resolved.is_dir():
+                found.append(resolved)
+    return found
+
+
+def _scan_comfyui(
+    roots: list[Path],
+    items: list[CacheItem],
+    findings: list[AuditFinding],
+    item_inodes: dict[str, dict[tuple[int, int], tuple[int, int, int]]],
+    global_locks: dict[tuple[int, int], set[int]],
+) -> None:
+    del global_locks
+    weight_exts = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".onnx")
+    partial_exts = (".part", ".partial", ".incomplete", ".tmp", ".download")
+    for root in roots:
+        for fpath in sorted(_safe_rglob_files(root)):
+            lower = fpath.name.lower()
+            is_partial = lower.endswith(partial_exts)
+            is_weight = lower.endswith(weight_exts)
+            if not is_partial and not is_weight:
+                continue
+            rel = fpath.relative_to(root)
+            fm = measure_path(fpath)
+            if fm.logical_bytes == 0:
+                continue
+            prefix = root.name if root.name.lower() in _COMFYUI_MODEL_SUBDIRS else "comfyui"
+            label = f"{prefix}/{rel}"
+            if is_partial:
+                _register_item(
+                    CacheItem(
+                        ecosystem="comfyui",
+                        item_id=f"comfyui:partial:{fpath}",
+                        label=label,
+                        path=str(fpath),
+                        kind="partial",
+                        safety="safe",
+                        logical_bytes=fm.logical_bytes,
+                        physical_bytes=fm.physical_bytes,
+                        reclaimable_bytes=fm.reclaimable_bytes,
+                        file_count=1,
+                        mtime=fm.latest_mtime,
+                        atime=fm.latest_atime,
+                        notes="Interrupted ComfyUI model download",
+                    ),
+                    fm,
+                    items,
+                    item_inodes,
+                )
+                findings.append(
+                    AuditFinding(
+                        severity="warning",
+                        code="COMFYUI_PARTIAL_DOWNLOAD",
+                        ecosystem="comfyui",
+                        title=f"Incomplete ComfyUI weight {label} ({format_size(fm.physical_bytes)})",
+                        path=str(fpath),
+                        reclaimable_bytes=fm.reclaimable_bytes,
+                        recommendation="Run `weightsweep clean --target comfyui --safe-only --apply` to remove.",
+                    )
+                )
+            else:
+                _register_item(
+                    CacheItem(
+                        ecosystem="comfyui",
+                        item_id=f"comfyui:model:{fpath}",
+                        label=label,
+                        path=str(fpath),
+                        kind="model",
+                        safety="cache",
+                        logical_bytes=fm.logical_bytes,
+                        physical_bytes=fm.physical_bytes,
+                        reclaimable_bytes=fm.reclaimable_bytes,
+                        file_count=1,
+                        mtime=fm.latest_mtime,
+                        atime=fm.latest_atime,
+                        model_family=normalize_model_family(fpath.stem),
+                        quantization=extract_quantization(fpath.name),
+                    ),
+                    fm,
+                    items,
+                    item_inodes,
+                )
+
+
+def _default_torchinductor_tmp_dir() -> Path | None:
+    """Locate `/tmp/torchinductor_<user>` if it exists and is owned by the current user."""
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = os.environ.get("USER") or ""
+    if not user:
+        return None
+    cand = Path(tempfile.gettempdir()) / f"torchinductor_{user}"
+    try:
+        if not cand.is_dir() or cand.is_symlink():
+            return None
+        if hasattr(os, "getuid") and cand.lstat().st_uid != os.getuid():
+            return None
+    except OSError:
+        return None
+    return cand
+
+
+# ---------------------------------------------------------------------------
+# 4. PyTorch / Whisper / vLLM / SGLang / Triton / CUDA JIT Adapter
+# ---------------------------------------------------------------------------
+
+
+def _is_jit_kernel_cache_root(root: Path) -> bool:
+    name = root.name
+    if name in ("vllm", "sglang", "flashinfer", "ComputeCache"):
+        return True
+    if name == "cache" and root.parent.name in (".triton", "triton"):
+        return True
+    if name.startswith("torchinductor_"):
+        return True
+    return False
+
+
+def _jit_cache_display_label(root: Path) -> str:
+    if root.name == "cache" and root.parent.name in (".triton", "triton"):
+        return "triton/cache (JIT kernels)"
+    if root.name == "ComputeCache":
+        return "nv/ComputeCache (CUDA PTX JIT)"
+    if root.name.startswith("torchinductor_"):
+        return f"{root.name} (TorchInductor JIT)"
+    return f"{root.name} (compiled kernel/asset cache)"
 
 
 def _scan_torch_family(
@@ -1232,6 +1630,37 @@ def _scan_torch_family(
 ) -> None:
     del global_locks
     for root in roots:
+        if _is_jit_kernel_cache_root(root):
+            rm = measure_path(root)
+            if rm.logical_bytes == 0 and rm.file_count == 0:
+                continue
+            children = [str(c) for c in _safe_iterdir(root)]
+            if not children:
+                continue
+            _register_item(
+                CacheItem(
+                    ecosystem="torch",
+                    item_id=f"torch:jit:{root}",
+                    label=_jit_cache_display_label(root),
+                    path=str(root),
+                    kind="jit_cache",
+                    safety="cache",
+                    logical_bytes=rm.logical_bytes,
+                    physical_bytes=rm.physical_bytes,
+                    reclaimable_bytes=rm.reclaimable_bytes,
+                    file_count=rm.file_count,
+                    mtime=rm.latest_mtime,
+                    atime=rm.latest_atime,
+                    shared_hardlinks=rm.shared_hardlink_files,
+                    notes="Auto-recompiled GPU/LLM kernel cache (safe to rebuild on next run)",
+                    delete_targets=children,
+                ),
+                rm,
+                items,
+                item_inodes,
+            )
+            continue
+
         sub_prefix = root.name
         entries = _safe_iterdir(root)
         # Dive one level deeper for `torch/hub/checkpoints` so individual weights can be LRU-pruned
@@ -1298,6 +1727,61 @@ def _scan_torch_family(
 # ---------------------------------------------------------------------------
 
 
+_CONDA_SUBDIR_NAMES: frozenset[str] = frozenset(
+    {
+        "noarch",
+        "linux-64",
+        "linux-aarch64",
+        "linux-ppc64le",
+        "linux-s390x",
+        "osx-64",
+        "osx-arm64",
+        "win-64",
+        "win-arm64",
+    }
+)
+
+
+def _collect_conda_pkg_entries(root: Path) -> list[tuple[Path, str]]:
+    """Expand modern Conda/Mamba 2.x `pkgs/https/<host>/<channel...>/<subdir>/...` trees
+    (including deep mirror URLs like `mirrors.ustc.edu.cn/anaconda/cloud/conda-forge/linux-64`)
+    alongside classic flat `pkgs/` entries so every `.conda` tarball and extracted package
+    receives individual hardlink & safe-clean accounting.
+    """
+    out: list[tuple[Path, str]] = []
+    for entry in _safe_iterdir(root):
+        if entry.name in ("https", "http") and entry.is_dir() and not entry.is_symlink():
+            stack: list[tuple[Path, int]] = [(entry, 0)]
+            while stack:
+                cur, depth = stack.pop()
+                children = _safe_iterdir(cur)
+                if not children:
+                    continue
+                is_pkg_bucket = (
+                    cur.name in _CONDA_SUBDIR_NAMES
+                    or depth >= 8
+                    or any(
+                        c.name == "urls.txt"
+                        or (c.is_file() and c.name.endswith((".conda", ".tar.bz2")))
+                        or (c.is_dir() and not c.is_symlink() and (c / "info").is_dir())
+                        for c in children
+                    )
+                )
+                if is_pkg_bucket:
+                    rel_bucket = cur.relative_to(root).as_posix()
+                    for child in children:
+                        out.append((child, f"{rel_bucket}/{child.name}"))
+                else:
+                    for child in children:
+                        if child.is_dir() and not child.is_symlink():
+                            stack.append((child, depth + 1))
+                        else:
+                            out.append((child, child.relative_to(root).as_posix()))
+        else:
+            out.append((entry, entry.name))
+    return out
+
+
 def _scan_conda_pkgs(
     roots: list[Path],
     items: list[CacheItem],
@@ -1312,7 +1796,7 @@ def _scan_conda_pkgs(
         unlinked_dirs_bytes = 0
         unlinked_dirs_count = 0
 
-        for entry in _safe_iterdir(root):
+        for entry, rel_label in _collect_conda_pkg_entries(root):
             name = entry.name
             if name in ("urls.txt", "urls", ".gitignore", "cache"):
                 if name == "cache" and entry.is_dir():
@@ -1347,7 +1831,7 @@ def _scan_conda_pkgs(
                         CacheItem(
                             ecosystem="conda",
                             item_id=f"conda:trash:{entry}",
-                            label=f"conda/{name}",
+                            label=f"conda/{rel_label}",
                             path=str(entry),
                             kind="temp_dir",
                             safety="safe",
@@ -1567,11 +2051,13 @@ def _scan_uv_cache(
                             if wm.shared_hardlink_files == 0
                             else f"Partially hardlinked ({format_size(rec_bytes)} physical reclaimable)"
                         )
+                    pkg_hint = _detect_uv_archive_package_label(wheel_dir)
+                    lbl = f"uv/{name}/{wheel_dir.name} ({pkg_hint})" if pkg_hint else f"uv/{name}/{wheel_dir.name}"
                     _register_item(
                         CacheItem(
                             ecosystem="uv",
                             item_id=f"uv:archive:{wheel_dir}",
-                            label=f"uv/{name}/{wheel_dir.name}",
+                            label=lbl,
                             path=str(wheel_dir),
                             kind="wheel_archive",
                             safety=safety,
@@ -1678,6 +2164,24 @@ def _scan_generic_subdirs(
                 items,
                 item_inodes,
             )
+
+
+def _detect_uv_archive_package_label(wheel_dir: Path) -> str | None:
+    """Resolve opaque `uv/archive-v0/<hash>` directories to human-readable `<pkg>==<ver>`
+    via O(1) top-level `*.dist-info` lookup.
+    """
+    try:
+        with os.scandir(wheel_dir) as it:
+            for entry in it:
+                if entry.name.endswith(".dist-info"):
+                    stem = entry.name[:-10]  # strip '.dist-info'
+                    if "-" in stem:
+                        pkg, ver = stem.rsplit("-", 1)
+                        return f"{pkg}=={ver}"
+                    return stem
+    except OSError:
+        return None
+    return None
 
 
 # ---------------------------------------------------------------------------

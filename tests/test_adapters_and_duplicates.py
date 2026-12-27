@@ -19,9 +19,12 @@ from weightsweep.engine import run_clean, run_scan
 
 class AdaptersAndDuplicatesTests(unittest.TestCase):
     def test_parse_targets_aliases_and_validation(self) -> None:
-        self.assertEqual(parse_targets("huggingface,lms,mamba,pytorch"), ["hf", "lmstudio", "conda", "torch"])
-        self.assertEqual(len(parse_targets("all")), 8)
-        self.assertEqual(len(parse_targets(None)), 8)
+        self.assertEqual(
+            parse_targets("huggingface,lms,llama.cpp,comfy,mamba,sglang"),
+            ["hf", "lmstudio", "llamacpp", "comfyui", "conda", "torch"],
+        )
+        self.assertEqual(len(parse_targets("all")), 10)
+        self.assertEqual(len(parse_targets(None)), 10)
         with self.assertRaises(ValueError):
             parse_targets("hf,nonexistent_ecosystem")
 
@@ -260,6 +263,129 @@ class AdaptersAndDuplicatesTests(unittest.TestCase):
             rep, _ = run_scan(targets="torch", custom_roots=[base], detect_locks=False)
             self.assertEqual(len(rep.items), 2)
             self.assertTrue(any(f.code == "TORCH_PARTIAL_CACHE" for f in rep.findings))
+
+    def test_llamacpp_and_comfyui_adapters_with_cross_tool_duplicates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # 1. llama.cpp cache with GGUF + .etag sidecar + interrupted .downloadInProgress
+            llama_dir = base / ".cache" / "llama.cpp"
+            llama_dir.mkdir(parents=True)
+            shared_gguf = b"GGUF\x00\x00\x00\x03Flux-Dev-Q4_K_M" + (b"\x5a\xa5" * 40000)
+            (llama_dir / "flux-dev-Q4_K_M.gguf").write_bytes(shared_gguf)
+            (llama_dir / "flux-dev-Q4_K_M.gguf.etag").write_text('"abc123"\n', encoding="utf-8")
+            (llama_dir / "qwen3-32b-Q4_K_M.gguf.downloadInProgress").write_bytes(b"PARTIAL" * 1000)
+
+            # 2. ComfyUI models + extra_model_paths.yaml pointing to an external shared dir
+            comfy_root = base / "ComfyUI"
+            (comfy_root / "models" / "checkpoints").mkdir(parents=True)
+            (comfy_root / "models" / "loras").mkdir(parents=True)
+            (comfy_root / "models" / "checkpoints" / "flux-dev-Q4_K_M.gguf").write_bytes(shared_gguf)
+            (comfy_root / "models" / "loras" / "style_v1.safetensors.part").write_bytes(b"PART" * 500)
+
+            ext_shared = base / "shared_comfy_weights"
+            (ext_shared / "vae").mkdir(parents=True)
+            (ext_shared / "vae" / "ae.safetensors").write_bytes(b"VAE_WEIGHTS" * 10000)
+            (comfy_root / "extra_model_paths.yaml").write_text(
+                f"shared:\n  base_path: {ext_shared}\n  vae: vae\n",
+                encoding="utf-8",
+            )
+
+            rep, _ = run_scan(targets="llamacpp,comfyui", custom_roots=[base], detect_locks=False)
+            codes = {f.code for f in rep.findings}
+            self.assertIn("LLAMACPP_PARTIAL_DOWNLOAD", codes)
+            self.assertIn("COMFYUI_PARTIAL_DOWNLOAD", codes)
+            self.assertIn("CROSS_ECO_DUPLICATE", codes)
+            self.assertEqual(len(rep.duplicates), 1)
+            self.assertEqual(rep.duplicates[0].match_type, "exact_sha256")
+            self.assertEqual(rep.duplicates[0].ecosystems, ["comfyui", "llamacpp"])
+            # Verify extra_model_paths.yaml vae model was discovered
+            self.assertTrue(any("ae.safetensors" in it.label for it in rep.items))
+            # Safe clean removes both partial downloads while preserving intact weights
+            run_clean(targets="llamacpp,comfyui", custom_roots=[base], safe_only=True, apply=True, detect_locks=False)
+            self.assertFalse((llama_dir / "qwen3-32b-Q4_K_M.gguf.downloadInProgress").exists())
+            self.assertFalse((comfy_root / "models" / "loras" / "style_v1.safetensors.part").exists())
+            self.assertTrue((llama_dir / "flux-dev-Q4_K_M.gguf").exists())
+
+    def test_torch_jit_caches_grouped_and_env_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            triton_dir = base / ".triton" / "cache" / "kernel_hash_001"
+            nv_dir = base / ".nv" / "ComputeCache" / "a" / "b"
+            sglang_dir = base / ".cache" / "sglang" / "jit"
+            for d in (triton_dir, nv_dir, sglang_dir):
+                d.mkdir(parents=True)
+                (d / "kernel.cubin").write_bytes(b"CUBIN" * 2000)
+
+            rep, _ = run_scan(targets="torch", custom_roots=[base], detect_locks=False)
+            labels = {it.label for it in rep.items}
+            self.assertIn("triton/cache (JIT kernels)", labels)
+            self.assertIn("nv/ComputeCache (CUDA PTX JIT)", labels)
+            self.assertIn("sglang (compiled kernel/asset cache)", labels)
+            self.assertTrue(all(it.kind == "jit_cache" for it in rep.items))
+
+    def test_conda_nested_https_mirror_archives_and_hardlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            mirror_sub = (
+                base
+                / "miniforge3"
+                / "pkgs"
+                / "https"
+                / "mirrors.ustc.edu.cn"
+                / "anaconda"
+                / "cloud"
+                / "conda-forge"
+                / "linux-64"
+            )
+            mirror_sub.mkdir(parents=True)
+            tarball = mirror_sub / "scipy-1.15.0-py312_0.conda"
+            tarball.write_bytes(b"CONDA_TAR" * 2000)
+            unlinked_pkg = mirror_sub / "oldpkg-1.0-0"
+            (unlinked_pkg / "info").mkdir(parents=True)
+            (unlinked_pkg / "lib.so").write_bytes(b"UNLINKED" * 2000)
+
+            linked_pkg = mirror_sub / "activepkg-2.0-0"
+            (linked_pkg / "info").mkdir(parents=True)
+            linked_file = linked_pkg / "active.so"
+            linked_file.write_bytes(b"ACTIVE" * 2000)
+            env_dir = base / "miniforge3" / "envs" / "work"
+            env_dir.mkdir(parents=True)
+            os.link(linked_file, env_dir / "active.so")
+
+            rep, _ = run_scan(targets="conda", custom_roots=[base], detect_locks=False)
+            codes = {f.code for f in rep.findings}
+            self.assertIn("CONDA_LEFTOVER_ARCHIVES", codes)
+            self.assertIn("CONDA_UNLINKED_PACKAGES", codes)
+            # Active hardlinked pkg must have reclaimable_bytes == 0, unlinked > 0
+            by_label = {it.label: it for it in rep.items}
+            self.assertEqual(by_label["conda/activepkg-2.0-0"].reclaimable_bytes, 0)
+            self.assertGreater(by_label["conda/oldpkg-1.0-0"].reclaimable_bytes, 0)
+
+    def test_uv_archive_dist_info_human_readable_label(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            whl = base / ".cache" / "uv" / "archive-v0" / "abc123hash"
+            (whl / "torch-2.10.0+cu128.dist-info").mkdir(parents=True)
+            (whl / "torch-2.10.0+cu128.dist-info" / "METADATA").write_text("Name: torch\n", encoding="utf-8")
+            (whl / "libtorch.so").write_bytes(b"TORCH" * 2000)
+
+            rep, _ = run_scan(targets="uv", custom_roots=[base], detect_locks=False)
+            self.assertEqual(len(rep.items), 1)
+            self.assertEqual(rep.items[0].label, "uv/archive-v0/abc123hash (torch==2.10.0+cu128)")
+
+    def test_partial_fingerprint_rejects_same_size_non_duplicate_weights(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            lms_f = base / ".lmstudio" / "models" / "org" / "a.gguf"
+            llama_f = base / ".cache" / "llama.cpp" / "b.gguf"
+            lms_f.parent.mkdir(parents=True)
+            llama_f.parent.mkdir(parents=True)
+            # Exact same byte size (100 KB), different contents -> must NOT be flagged as duplicate
+            lms_f.write_bytes(b"A" * (100 * 1024))
+            llama_f.write_bytes(b"B" * (100 * 1024))
+
+            rep, _ = run_scan(targets="lmstudio,llamacpp", custom_roots=[base], detect_locks=False)
+            self.assertEqual(rep.duplicates, [])
 
 
 if __name__ == "__main__":

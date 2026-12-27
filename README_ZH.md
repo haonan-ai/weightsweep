@@ -9,7 +9,7 @@
 
 **零第三方依赖、跨生态本地大模型（AI/ML）与研发缓存语义审计、硬链接真实物理空间核算及安全回收 CLI 工具。**
 
-`weightsweep` 专为 **Linux 工作站、无头 SSH GPU 服务器、macOS 与 Windows** 设计，一键扫描并深度审计 HuggingFace Hub & Xet、Ollama、LM Studio、PyTorch / Whisper / vLLM、Conda / Mamba、`uv`、`pip` 等本地缓存，精准揪出**孤立权重块（orphan blobs）、中断下载分片、跨工具重复模型，以及剔除硬链接假象后的真实可释放物理磁盘空间**。
+`weightsweep` 专为 **Linux 工作站、无头 SSH 服务器、macOS 与 Windows** 设计，一键扫描并深度审计 **HuggingFace Hub & Xet、Ollama、LM Studio、llama.cpp、ComfyUI、PyTorch / vLLM / SGLang / Triton / CUDA JIT、Conda / Mamba（含新版 `pkgs/https/` 镜像嵌套目录）、`uv`、`pip`** 等本地缓存，精准揪出**孤立权重块（orphan blobs）、中断下载分片、跨工具重复大模型（支持至 64 GB），以及剔除硬链接假象后的真实可释放物理磁盘空间**。
 
 ---
 
@@ -68,11 +68,11 @@ python3 weightsweep.pyz audit
 
 ---
 
-## 真实工作站实测基准（Ubuntu 24.04 + RTX 5060 Ti + NVMe SSD）
+## 真实工作站实测基准（Ubuntu 24.04 + NVMe SSD）
 
-1. **52.1 GB / 518,433 个真实文件（503,138 个独立 POSIX Inode）只读全量扫描**：
-   - **总耗时**：**`2.05 秒`**（峰值内存 `266 MB`，含 `/proc` 活跃进程句柄扫描与全局硬链接去重）。
-   - **真实空间洞察**：在 `52.1 GB` 物理缓存（`uv` `27.2 GB` + `conda` `20.5 GB` + `pip` `4.0 GB`）中，精准识别出 **`27.7 GB` 仍被活跃虚拟环境硬链接引用（删除仅释放 0 字节）**，实际最大物理可释放 **`24.5 GB`**，其中 **`1.5 GB` 为零风险残留**（`147` 个 `.conda` 遗留压缩包、`8` 个 `uv/.tmp*` 崩溃残留临时目录等）。
+1. **52.6 GB / 3,458 个缓存项只读全量扫描（`v0.2.0`）**：
+   - **总耗时**：**`2.05 秒`**（含 `/proc` 活跃进程句柄扫描、Triton/CUDA/TorchInductor JIT 缓存扫描、Conda `pkgs/https/` 镜像嵌套目录解包、`uv` `.dist-info` 包名解析与全局硬链接去重）。
+   - **真实空间洞察**：在 `52.6 GB` 物理缓存（`uv` `27.2 GB` + `conda` `20.5 GB` + `pip` `4.0 GB` + `JIT` `699.6 MB`）中，精准识别出 **`27.7 GB` 仍被活跃虚拟环境硬链接引用（删除仅释放 0 字节）**，实际最大物理可释放 **`24.9 GB`**，其中 **`4.2 GB` 为零风险残留**（含 `868` 个 `.conda` 遗留压缩包 `3.0 GB`、`1.1 GB` repodata 缓存、`8` 个 `uv/.tmp*` 崩溃残留临时目录等）。
 2. **522.3 MB 多生态隔离沙盒读写与回滚端到端实测**：
    - 全量语义扫描 + 跨生态 SHA-256 重复模型检测：**`2.7 ms`**
    - 生成零外链严格 CSP 离线 HTML 报告（`44.9 KB`）：**`0.3 ms`**

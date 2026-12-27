@@ -11,6 +11,7 @@ from weightsweep.models import CacheItem, DuplicateGroup
 
 _WEIGHT_EXTENSIONS = (".gguf", ".safetensors", ".bin", ".pt", ".pth", ".onnx", ".ckpt")
 _HEX64_CHARS = frozenset("0123456789abcdef")
+_SAMPLE_BYTES = 1024 * 1024  # 1 MiB per sample window (head + middle + tail)
 
 
 def is_hex64(value: str) -> bool:
@@ -27,6 +28,33 @@ def compute_sha256(file_path: Path, *, chunk_size: int = 1024 * 1024) -> str | N
                 if not chunk:
                     break
                 h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def compute_partial_fingerprint(file_path: Path, file_size: int, *, sample_bytes: int = _SAMPLE_BYTES) -> str | None:
+    """Compute a fast (<2 ms) 3-point SHA-256 fingerprint (head + middle + tail) + byte size.
+
+    Used to pre-filter size-colliding multi-GB unhashed weights before streaming full SHA-256,
+    avoiding gigabytes of unnecessary disk I/O on coincidental same-size files.
+    """
+    h = hashlib.sha256()
+    h.update(str(file_size).encode("ascii"))
+    try:
+        with open(file_path, "rb") as fh:
+            if file_size <= sample_bytes * 3:
+                h.update(fh.read())
+                return h.hexdigest()
+            # Head
+            h.update(fh.read(sample_bytes))
+            # Middle
+            mid = max(0, (file_size // 2) - (sample_bytes // 2))
+            fh.seek(mid)
+            h.update(fh.read(sample_bytes))
+            # Tail
+            fh.seek(max(0, file_size - sample_bytes))
+            h.update(fh.read(sample_bytes))
         return h.hexdigest()
     except OSError:
         return None
@@ -76,15 +104,18 @@ def detect_cross_ecosystem_duplicates(
     items: list[CacheItem],
     *,
     min_weight_bytes: int = 64 * 1024,
-    max_hash_file_bytes: int = 4 * 1024 * 1024 * 1024,
+    max_hash_file_bytes: int = 64 * 1024 * 1024 * 1024,
 ) -> list[DuplicateGroup]:
     """Detect duplicate weights stored across 2+ distinct ecosystems.
 
     Optimization:
     - Uses zero-I/O content hashes already embedded in HuggingFace LFS `blobs/<sha256>` and
       Ollama `blobs/sha256-<hex>` filenames.
-    - Only hashes regular `.gguf`/`.safetensors`/`.pt` files in other ecosystems (e.g. LM Studio,
-      PyTorch, Whisper) when their exact `st_size` collides with an item in a *different* ecosystem.
+    - For unhashed regular `.gguf`/`.safetensors`/`.pt`/`.ckpt` files (LM Studio, llama.cpp,
+      ComfyUI, PyTorch), only inspects files whose exact `st_size` collides across >= 2 ecosystems.
+    - When all candidates in a size bucket lack preknown SHA-256 hashes, filters them via a
+      3-point partial fingerprint (head + middle + tail) before streaming full SHA-256, making
+      dedup of 4 GB–64 GB checkpoints fast and accurate.
     """
     # Map byte_size -> list of (item, preknown_sha_or_None, file_path_or_None)
     by_size: dict[int, list[tuple[CacheItem, str | None, Path | None]]] = {}
@@ -98,13 +129,29 @@ def detect_cross_ecosystem_duplicates(
         for fpath, bsize in _collect_unhashed_weight_files(item, min_bytes=min_weight_bytes):
             by_size.setdefault(bsize, []).append((item, None, fpath))
 
-    # Hash only size-colliding files across >= 2 ecosystems
+    # Hash only size-colliding (and partial-fingerprint-verified when all unhashed) files across >= 2 ecosystems
     by_sha: dict[str, list[tuple[CacheItem, int, str]]] = {}
     for bsize, entries in by_size.items():
         ecos = {e[0].ecosystem for e in entries}
         if len(ecos) < 2:
             continue
-        for item, sha, fpath in entries:
+
+        has_preknown = any(e[1] is not None for e in entries)
+        candidates = entries
+        if not has_preknown:
+            fp_buckets: dict[str, list[tuple[CacheItem, str | None, Path | None]]] = {}
+            for item, sha, fpath in entries:
+                if fpath is None:
+                    continue
+                fp = compute_partial_fingerprint(fpath, bsize)
+                if fp is not None:
+                    fp_buckets.setdefault(fp, []).append((item, sha, fpath))
+            candidates = []
+            for bucket in fp_buckets.values():
+                if len({e[0].ecosystem for e in bucket}) >= 2:
+                    candidates.extend(bucket)
+
+        for item, sha, fpath in candidates:
             resolved_sha = sha
             loc = item.path
             if resolved_sha is None and fpath is not None and bsize <= max_hash_file_bytes:

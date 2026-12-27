@@ -193,7 +193,10 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument(
             "--target",
             default="all",
-            help="Comma-separated ecosystems: hf,ollama,lmstudio,torch,conda,uv,pip,dev (default: all)",
+            help=(
+                "Comma-separated ecosystems: "
+                "hf,ollama,lmstudio,llamacpp,comfyui,torch,conda,uv,pip,dev (default: all)"
+            ),
         )
         p.add_argument("--html", metavar="FILE", help="Write self-contained offline HTML audit dashboard")
         p.add_argument("--json", action="store_true", help="Emit machine-readable JSON to stdout")

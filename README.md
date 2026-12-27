@@ -9,7 +9,7 @@
 
 **Zero-dependency, cross-ecosystem local AI/ML model & developer cache auditor, hardlink-aware physical space calculator, and safe reclaimer CLI.**
 
-`weightsweep` inspects HuggingFace Hub & Xet, Ollama, LM Studio, PyTorch / Whisper / vLLM, Conda / Mamba, `uv`, `pip`, and dev package caches on **Linux desktops, headless SSH GPU servers, macOS, and Windows**—revealing orphaned content-addressed blobs, interrupted shards, cross-ecosystem duplicate weights, and the **true physical disk bytes** you will actually get back.
+`weightsweep` inspects **HuggingFace Hub & Xet, Ollama, LM Studio, llama.cpp, ComfyUI, PyTorch / vLLM / SGLang / Triton / CUDA JIT, Conda / Mamba, `uv`, `pip`, and dev package caches** on **Linux desktops, headless SSH servers, macOS, and Windows**—revealing orphaned content-addressed blobs, interrupted shards, cross-ecosystem duplicate weights (up to 64 GB), and the **true physical disk bytes** you will actually get back.
 
 ---
 
@@ -97,7 +97,7 @@ Health & Orphan Audit Findings (12):
 
 ### Multi-Disk GPU Servers & Environment Variables
 
-`weightsweep` automatically honors `HF_HOME`, `HUGGINGFACE_HUB_CACHE`, `OLLAMA_MODELS`, `LM_STUDIO_MODELS_DIR`, `TORCH_HOME`, `CONDA_PKGS_DIRS`, `UV_CACHE_DIR`, `PIP_CACHE_DIR`, and `UV_LINK_MODE`. For multi-NVMe servers, pass `--root /mnt/nvme0 --root /mnt/nvme1`.
+`weightsweep` automatically honors `HF_HOME`, `HUGGINGFACE_HUB_CACHE`, `OLLAMA_MODELS`, `LM_STUDIO_MODELS_DIR`, `LLAMA_CACHE`, `COMFYUI_MODEL_DIR`, `COMFYUI_PATH` (including `extra_model_paths.yaml`), `TORCH_HOME`, `VLLM_ASSETS_CACHE`, `SGLANG_CACHE_DIR`, `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`, `CUDA_CACHE_PATH`, `CONDA_PKGS_DIRS`, `UV_CACHE_DIR`, `PIP_CACHE_DIR`, and `UV_LINK_MODE`. For multi-disk setups, pass `--root /mnt/disk0 --root /mnt/disk1`.
 
 ---
 
