@@ -387,6 +387,51 @@ class AdaptersAndDuplicatesTests(unittest.TestCase):
             rep, _ = run_scan(targets="lmstudio,llamacpp", custom_roots=[base], detect_locks=False)
             self.assertEqual(rep.duplicates, [])
 
+    def test_v030_bun_pnpm_go_kagglehub_and_markdown_output(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+
+        from weightsweep.cli import main as cli_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bun_pkg = base / ".bun" / "install" / "cache" / "esbuild@0.25"
+            bun_pkg.mkdir(parents=True)
+            (bun_pkg / "bin.dat").write_bytes(b"BUN" * 4000)
+
+            pnpm_obj = base / ".local" / "share" / "pnpm" / "store" / "v3" / "files" / "aa"
+            pnpm_obj.mkdir(parents=True)
+            pnpm_file = pnpm_obj / "pkg.bin"
+            pnpm_file.write_bytes(b"PNPM" * 4000)
+            proj_nm = base / "proj" / "node_modules"
+            proj_nm.mkdir(parents=True)
+            os.link(pnpm_file, proj_nm / "pkg.bin")
+
+            go_cache = base / ".cache" / "go-build" / "ab"
+            go_cache.mkdir(parents=True)
+            (go_cache / "obj.a").write_bytes(b"GO" * 4000)
+
+            kag = base / ".cache" / "kagglehub" / "models" / "gemma"
+            kag.mkdir(parents=True)
+            (kag / "weights.safetensors").write_bytes(b"KG" * 4000)
+
+            rep, _ = run_scan(targets="dev,kagglehub", custom_roots=[base], detect_locks=False)
+            ecos = {it.ecosystem for it in rep.items}
+            self.assertIn("dev", ecos)
+            self.assertIn("torch", ecos)
+            # pnpm hardlinked file must be recognized as shared (reclaimable_bytes == 0 for v3)
+            pnpm_items = [it for it in rep.items if "store" in it.path]
+            self.assertTrue(pnpm_items)
+            self.assertEqual(pnpm_items[0].reclaimable_bytes, 0)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli_main(["scan", "--root", str(base), "--target", "dev,kagglehub", "--markdown"])
+            self.assertEqual(rc, 0)
+            md = buf.getvalue()
+            self.assertIn("## weightsweep v0.3.0 Storage Audit Report", md)
+            self.assertIn("| Ecosystem | Items | Physical |", md)
+
 
 if __name__ == "__main__":
     unittest.main()

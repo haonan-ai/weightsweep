@@ -45,6 +45,37 @@ def _use_color(no_color_flag: bool) -> bool:
     return hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
 
 
+def _render_scan_markdown(report: ScanReport, *, top_n: int = 10) -> str:
+    lines = [
+        f"## weightsweep v{__version__} Storage Audit Report",
+        "",
+        f"- **Physical Footprint**: `{format_size(report.total_physical_bytes)}` "
+        f"(Logical: `{format_size(report.total_logical_bytes)}`, "
+        f"Hardlink-Shared: `{format_size(report.total_shared_hardlink_bytes)}`)",
+        f"- **Safe Reclaimable**: `{format_size(report.total_safe_reclaimable_bytes)}` "
+        f"| **Max Reclaimable**: `{format_size(report.total_reclaimable_bytes)}`",
+        "",
+        "| Ecosystem | Items | Physical | Hardlink-Shared | Safe-Clean | Max-Clean |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for eco in report.ecosystems:
+        if not eco.exists and eco.physical_bytes == 0:
+            continue
+        lines.append(
+            f"| {eco.display_name} | {eco.item_count} | {format_size(eco.physical_bytes)} | "
+            f"{format_size(eco.shared_hardlink_bytes)} | {format_size(eco.safe_reclaimable_bytes)} | "
+            f"{format_size(eco.total_reclaimable_bytes)} |"
+        )
+    if top_n > 0 and report.items:
+        lines.extend(["", f"### Top {min(top_n, len(report.items))} Largest Items", ""])
+        for it in report.items[:top_n]:
+            lines.append(
+                f"- `{it.ecosystem}` **{it.label}** — `{format_size(it.physical_bytes)}` "
+                f"(reclaimable: `{format_size(it.reclaimable_bytes)}`, safety: `{it.safety}`)"
+            )
+    return "\n".join(lines)
+
+
 def _print_scan_summary(report: ScanReport, pal: _Palette, *, show_findings: bool, top_n: int = 15) -> None:
     print(f"{pal.bold}weightsweep v{__version__}{pal.reset} — Cross-Ecosystem AI/ML & Dev Storage Summary "
           f"{pal.dim}({report.duration_ms:.1f} ms){pal.reset}")
@@ -199,6 +230,13 @@ def build_parser() -> argparse.ArgumentParser:
             ),
         )
         p.add_argument("--html", metavar="FILE", help="Write self-contained offline HTML audit dashboard")
+        p.add_argument(
+            "--markdown",
+            "--md",
+            dest="markdown",
+            action="store_true",
+            help="Emit GitHub-Flavored Markdown table to stdout",
+        )
         p.add_argument("--json", action="store_true", help="Emit machine-readable JSON to stdout")
         p.add_argument("--no-color", action="store_true", help="Disable ANSI terminal colors")
 
@@ -318,6 +356,8 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.json:
                 print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+            elif getattr(args, "markdown", False):
+                print(_render_scan_markdown(report, top_n=args.top))
             else:
                 _print_scan_summary(
                     report,

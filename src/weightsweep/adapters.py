@@ -43,11 +43,11 @@ ECOSYSTEM_DISPLAY_NAMES: dict[str, str] = {
     "lmstudio": "LM Studio Models",
     "llamacpp": "llama.cpp Model Cache",
     "comfyui": "ComfyUI Models",
-    "torch": "PyTorch / vLLM / SGLang / JIT",
+    "torch": "PyTorch / vLLM / SGLang / MLX / JIT",
     "conda": "Conda / Mamba Packages",
     "uv": "uv Python Cache",
     "pip": "pip Wheel & HTTP Cache",
-    "dev": "Dev Caches (npm / Cargo / Playwright)",
+    "dev": "Dev Caches (npm / pnpm / Bun / Go / Cargo)",
 }
 
 _COMFYUI_MODEL_SUBDIRS: frozenset[str] = frozenset(
@@ -105,6 +105,9 @@ def parse_targets(raw: str | None) -> list[str]:
         "triton": "torch",
         "cuda": "torch",
         "jit": "torch",
+        "kagglehub": "torch",
+        "mlx": "torch",
+        "fastembed": "torch",
         "conda": "conda",
         "mamba": "conda",
         "miniforge": "conda",
@@ -112,7 +115,12 @@ def parse_targets(raw: str | None) -> list[str]:
         "pip": "pip",
         "dev": "dev",
         "npm": "dev",
+        "pnpm": "dev",
+        "bun": "dev",
+        "yarn": "dev",
+        "go": "dev",
         "cargo": "dev",
+        "playwright": "dev",
     }
     chosen: list[str] = []
     for part in raw.split(","):
@@ -209,6 +217,10 @@ def discover_ecosystem_roots(
                         b / "sglang",
                         b / ".cache" / "modelscope",
                         b / "modelscope",
+                        b / ".cache" / "kagglehub",
+                        b / ".cache" / "mlx",
+                        b / ".cache" / "fastembed",
+                        b / ".cache" / "chroma",
                         b / ".cache" / "flashinfer",
                         b / ".triton" / "cache",
                         b / ".nv" / "ComputeCache",
@@ -239,8 +251,15 @@ def discover_ecosystem_roots(
                     [
                         b / ".npm" / "_cacache",
                         b / ".npm",
+                        b / ".bun" / "install" / "cache",
+                        b / ".local" / "share" / "pnpm" / "store",
+                        b / "Library" / "pnpm" / "store",
+                        b / ".cache" / "yarn",
+                        b / ".cache" / "go-build",
+                        b / "go" / "pkg" / "mod" / "cache",
                         b / ".cargo" / "registry" / "cache",
                         b / ".cache" / "ms-playwright",
+                        b / ".cache" / "puppeteer",
                     ]
                 )
         deduped = _dedup_existing_or_candidate_paths(cands)
@@ -338,10 +357,17 @@ def discover_ecosystem_roots(
             inductor_tmp = _default_torchinductor_tmp_dir()
             if inductor_tmp is not None:
                 cands.append(inductor_tmp)
+        if environ.get("KAGGLEHUB_CACHE"):
+            cands.append(Path(environ["KAGGLEHUB_CACHE"]).expanduser())
+        else:
+            cands.append(xdg_cache / "kagglehub")
         cands.extend(
             [
                 xdg_cache / "whisper",
                 xdg_cache / "modelscope",
+                xdg_cache / "mlx",
+                xdg_cache / "fastembed",
+                xdg_cache / "chroma",
                 xdg_cache / "flashinfer",
             ]
         )
@@ -384,8 +410,21 @@ def discover_ecosystem_roots(
     if target == "dev":
         cands = [
             home / ".npm" / "_cacache",
+            Path(environ["BUN_INSTALL_CACHE_DIR"]).expanduser()
+            if environ.get("BUN_INSTALL_CACHE_DIR")
+            else (home / ".bun" / "install" / "cache"),
+            Path(environ["PNPM_STORE_DIR"]).expanduser()
+            if environ.get("PNPM_STORE_DIR")
+            else (home / ".local" / "share" / "pnpm" / "store"),
+            home / "Library" / "pnpm" / "store",
+            xdg_cache / "yarn",
+            Path(environ["GOCACHE"]).expanduser() if environ.get("GOCACHE") else (xdg_cache / "go-build"),
+            (Path(environ["GOMODCACHE"]).expanduser() / "cache")
+            if environ.get("GOMODCACHE")
+            else (home / "go" / "pkg" / "mod" / "cache"),
             home / ".cargo" / "registry" / "cache",
             xdg_cache / "ms-playwright",
+            xdg_cache / "puppeteer",
         ]
         if not (home / ".npm" / "_cacache").exists() and (home / ".npm").exists():
             cands.append(home / ".npm")

@@ -5,6 +5,13 @@ All notable changes to `weightsweep` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-28
+
+### Added
+- **Expanded 2026 Dev Cache Coverage (`--target dev`, aliases `bun`, `pnpm`, `go`, `yarn`, `playwright`)**: Added Bun (`~/.bun/install/cache`, `BUN_INSTALL_CACHE_DIR`), pnpm store (`~/.local/share/pnpm/store`, `PNPM_STORE_DIR` — with automatic POSIX hardlink `st_nlink` accounting), Go build & module caches (`GOCACHE` / `GOMODCACHE`), Yarn (`~/.cache/yarn`), and Puppeteer (`~/.cache/puppeteer`).
+- **Expanded AI/ML Weight Caches (`--target torch`, aliases `kagglehub`, `mlx`, `fastembed`)**: Added KaggleHub (`~/.cache/kagglehub`, `KAGGLEHUB_CACHE`), Apple MLX (`~/.cache/mlx`), FastEmbed (`~/.cache/fastembed`), and Chroma (`~/.cache/chroma`).
+- **GitHub-Flavored Markdown Output (`weightsweep scan --markdown` / `--md`, `audit --md`)**: Clean, paste-ready Markdown storage summary tables for PRs, issues, and team ops reports.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
