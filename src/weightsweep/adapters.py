@@ -43,11 +43,11 @@ ECOSYSTEM_DISPLAY_NAMES: dict[str, str] = {
     "lmstudio": "LM Studio Models",
     "llamacpp": "llama.cpp Model Cache",
     "comfyui": "ComfyUI Models",
-    "torch": "PyTorch / vLLM / SGLang / MLX / JIT",
+    "torch": "PyTorch / vLLM / SGLang / MLX / CuPy / JAX JIT",
     "conda": "Conda / Mamba Packages",
     "uv": "uv Python Cache",
     "pip": "pip Wheel & HTTP Cache",
-    "dev": "Dev Caches (npm / pnpm / Bun / Go / Cargo)",
+    "dev": "Dev Caches (npm / pnpm / Bun / Deno / Go / Cargo / mise / Gradle / Maven)",
 }
 
 _COMFYUI_MODEL_SUBDIRS: frozenset[str] = frozenset(
@@ -69,7 +69,7 @@ _COMFYUI_MODEL_SUBDIRS: frozenset[str] = frozenset(
     }
 )
 _JIT_CACHE_ROOT_NAMES: frozenset[str] = frozenset(
-    {"vllm", "sglang", "flashinfer", "ComputeCache", "cache"}
+    {"vllm", "sglang", "flashinfer", "ComputeCache", "cache", "cupy", "numba", "torch_extensions", "jax"}
 )
 
 
@@ -108,6 +108,9 @@ def parse_targets(raw: str | None) -> list[str]:
         "kagglehub": "torch",
         "mlx": "torch",
         "fastembed": "torch",
+        "cupy": "torch",
+        "numba": "torch",
+        "jax": "torch",
         "conda": "conda",
         "mamba": "conda",
         "miniforge": "conda",
@@ -117,9 +120,16 @@ def parse_targets(raw: str | None) -> list[str]:
         "npm": "dev",
         "pnpm": "dev",
         "bun": "dev",
+        "deno": "dev",
         "yarn": "dev",
         "go": "dev",
         "cargo": "dev",
+        "rustup": "dev",
+        "mise": "dev",
+        "gradle": "dev",
+        "maven": "dev",
+        "poetry": "dev",
+        "pdm": "dev",
         "playwright": "dev",
     }
     chosen: list[str] = []
@@ -222,6 +232,12 @@ def discover_ecosystem_roots(
                         b / ".cache" / "fastembed",
                         b / ".cache" / "chroma",
                         b / ".cache" / "flashinfer",
+                        b / ".cache" / "cupy",
+                        b / ".cache" / "numba",
+                        b / ".cache" / "torch_extensions",
+                        b / ".cache" / "jax",
+                        b / ".cache" / "clip",
+                        b / ".cache" / "sentence_transformers",
                         b / ".triton" / "cache",
                         b / ".nv" / "ComputeCache",
                     ]
@@ -258,6 +274,15 @@ def discover_ecosystem_roots(
                         b / ".cache" / "go-build",
                         b / "go" / "pkg" / "mod" / "cache",
                         b / ".cargo" / "registry" / "cache",
+                        b / ".cargo" / "git" / "db",
+                        b / ".rustup" / "downloads",
+                        b / ".cache" / "mise",
+                        b / ".local" / "share" / "mise" / "downloads",
+                        b / ".cache" / "deno",
+                        b / ".gradle" / "caches",
+                        b / ".m2" / "repository",
+                        b / ".cache" / "pypoetry",
+                        b / ".cache" / "pdm",
                         b / ".cache" / "ms-playwright",
                         b / ".cache" / "puppeteer",
                     ]
@@ -361,6 +386,22 @@ def discover_ecosystem_roots(
             cands.append(Path(environ["KAGGLEHUB_CACHE"]).expanduser())
         else:
             cands.append(xdg_cache / "kagglehub")
+        if environ.get("CUPY_CACHE_DIR"):
+            cands.append(Path(environ["CUPY_CACHE_DIR"]).expanduser())
+        else:
+            cands.append(xdg_cache / "cupy")
+        if environ.get("NUMBA_CACHE_DIR"):
+            cands.append(Path(environ["NUMBA_CACHE_DIR"]).expanduser())
+        else:
+            cands.append(xdg_cache / "numba")
+        if environ.get("TORCH_EXTENSIONS_DIR"):
+            cands.append(Path(environ["TORCH_EXTENSIONS_DIR"]).expanduser())
+        else:
+            cands.append(xdg_cache / "torch_extensions")
+        if environ.get("JAX_COMPILATION_CACHE_DIR"):
+            cands.append(Path(environ["JAX_COMPILATION_CACHE_DIR"]).expanduser())
+        else:
+            cands.append(xdg_cache / "jax")
         cands.extend(
             [
                 xdg_cache / "whisper",
@@ -369,6 +410,8 @@ def discover_ecosystem_roots(
                 xdg_cache / "fastembed",
                 xdg_cache / "chroma",
                 xdg_cache / "flashinfer",
+                xdg_cache / "clip",
+                xdg_cache / "sentence_transformers",
             ]
         )
         return _prune_nested_paths([p for p in _dedup_existing_or_candidate_paths(cands) if p.exists()])
@@ -423,6 +466,17 @@ def discover_ecosystem_roots(
             if environ.get("GOMODCACHE")
             else (home / "go" / "pkg" / "mod" / "cache"),
             home / ".cargo" / "registry" / "cache",
+            home / ".cargo" / "git" / "db",
+            home / ".rustup" / "downloads",
+            Path(environ["MISE_CACHE_DIR"]).expanduser() if environ.get("MISE_CACHE_DIR") else (xdg_cache / "mise"),
+            home / ".local" / "share" / "mise" / "downloads",
+            Path(environ["DENO_DIR"]).expanduser() if environ.get("DENO_DIR") else (xdg_cache / "deno"),
+            (Path(environ["GRADLE_USER_HOME"]).expanduser() / "caches")
+            if environ.get("GRADLE_USER_HOME")
+            else (home / ".gradle" / "caches"),
+            home / ".m2" / "repository",
+            xdg_cache / "pypoetry",
+            xdg_cache / "pdm",
             xdg_cache / "ms-playwright",
             xdg_cache / "puppeteer",
         ]
@@ -1641,7 +1695,7 @@ def _default_torchinductor_tmp_dir() -> Path | None:
 
 def _is_jit_kernel_cache_root(root: Path) -> bool:
     name = root.name
-    if name in ("vllm", "sglang", "flashinfer", "ComputeCache"):
+    if name in ("vllm", "sglang", "flashinfer", "ComputeCache", "cupy", "numba", "torch_extensions", "jax"):
         return True
     if name == "cache" and root.parent.name in (".triton", "triton"):
         return True

@@ -5,6 +5,12 @@ All notable changes to `weightsweep` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-28
+
+### Added
+- **Expanded GPU / Scientific JIT Kernel Caches (`--target torch`, aliases `cupy`, `numba`, `jax`)**: Added CuPy (`CUPY_CACHE_DIR` / `~/.cache/cupy`), Numba (`NUMBA_CACHE_DIR` / `~/.cache/numba`), PyTorch C++ extensions (`TORCH_EXTENSIONS_DIR` / `~/.cache/torch_extensions`), JAX compilation cache (`JAX_COMPILATION_CACHE_DIR` / `~/.cache/jax`), OpenAI CLIP (`~/.cache/clip`), and Sentence-Transformers (`~/.cache/sentence_transformers`).
+- **Expanded Developer Toolchain Caches (`--target dev`, aliases `mise`, `deno`, `gradle`, `maven`, `poetry`, `pdm`, `rustup`)**: Added `mise` (`MISE_CACHE_DIR` / `~/.local/share/mise/downloads`), Deno (`DENO_DIR` / `~/.cache/deno`), Gradle (`~/.gradle/caches`), Maven (`~/.m2/repository`), Cargo Git DB (`~/.cargo/git/db`), Rustup downloads (`~/.rustup/downloads`), Poetry (`~/.cache/pypoetry`), and PDM (`~/.cache/pdm`).
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

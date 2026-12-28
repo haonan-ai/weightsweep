@@ -428,9 +428,33 @@ class AdaptersAndDuplicatesTests(unittest.TestCase):
             with redirect_stdout(buf):
                 rc = cli_main(["scan", "--root", str(base), "--target", "dev,kagglehub", "--markdown"])
             self.assertEqual(rc, 0)
+            from weightsweep import __version__ as ws_ver
+
             md = buf.getvalue()
-            self.assertIn("## weightsweep v0.3.0 Storage Audit Report", md)
+            self.assertIn(f"## weightsweep v{ws_ver} Storage Audit Report", md)
             self.assertIn("| Ecosystem | Items | Physical |", md)
+
+    def test_v040_cupy_jax_mise_deno_gradle_maven_caches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for rel, payload in (
+                (".cache/cupy/kernel_abc.cubin", b"CUPY" * 3000),
+                (".cache/jax/jit_xyz.bin", b"JAX" * 3000),
+                (".cache/mise/python-3.13.tar.gz", b"MISE" * 3000),
+                (".cache/deno/deps/https/mod.js", b"DENO" * 3000),
+                (".gradle/caches/modules-2/lib.jar", b"GRAD" * 3000),
+                (".m2/repository/org/example/a.jar", b"MVN" * 3000),
+            ):
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(payload)
+
+            rep, _ = run_scan(targets="cupy,jax,mise,deno,gradle,maven", custom_roots=[base], detect_locks=False)
+            paths = " ".join(it.path for it in rep.items)
+            for expected in ("cupy", "jax", "mise", "deno", ".gradle", ".m2"):
+                self.assertIn(expected, paths)
+            jit_items = [it for it in rep.items if it.kind == "jit_cache"]
+            self.assertGreaterEqual(len(jit_items), 2)
 
 
 if __name__ == "__main__":
