@@ -5,6 +5,11 @@ All notable changes to `weightsweep` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-29
+
+### Added
+- **Expanded Native Compiler & Build-System Caches (`--target dev`, aliases `ccache`, `sccache`, `pre-commit`, `bazel`, `zig`, `vcpkg`, `nuget`, `ruff`)**: Added `CCACHE_DIR` / `~/.cache/ccache`, `SCCACHE_DIR` / `~/.cache/sccache`, `PRE_COMMIT_HOME` / `~/.cache/pre-commit`, `ZIG_GLOBAL_CACHE_DIR` / `~/.cache/zig`, `~/.cache/bazel`, `~/.cache/vcpkg`, `~/.nuget/packages`, `~/.cache/ruff`, and `~/.cache/mypy`.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

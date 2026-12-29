@@ -131,6 +131,15 @@ def parse_targets(raw: str | None) -> list[str]:
         "poetry": "dev",
         "pdm": "dev",
         "playwright": "dev",
+        "ccache": "dev",
+        "sccache": "dev",
+        "pre-commit": "dev",
+        "precommit": "dev",
+        "bazel": "dev",
+        "zig": "dev",
+        "vcpkg": "dev",
+        "nuget": "dev",
+        "ruff": "dev",
     }
     chosen: list[str] = []
     for part in raw.split(","):
@@ -284,6 +293,15 @@ def discover_ecosystem_roots(
                         b / ".cache" / "pypoetry",
                         b / ".cache" / "pdm",
                         b / ".cache" / "ms-playwright",
+                        b / ".cache" / "ccache",
+                        b / ".cache" / "sccache",
+                        b / ".cache" / "pre-commit",
+                        b / ".cache" / "zig",
+                        b / ".cache" / "bazel",
+                        b / ".cache" / "vcpkg",
+                        b / ".nuget" / "packages",
+                        b / ".cache" / "ruff",
+                        b / ".cache" / "mypy",
                         b / ".cache" / "puppeteer",
                     ]
                 )
@@ -479,6 +497,23 @@ def discover_ecosystem_roots(
             xdg_cache / "pdm",
             xdg_cache / "ms-playwright",
             xdg_cache / "puppeteer",
+            Path(environ["CCACHE_DIR"]).expanduser() if environ.get("CCACHE_DIR") else (xdg_cache / "ccache"),
+            Path(environ["SCCACHE_DIR"]).expanduser() if environ.get("SCCACHE_DIR") else (xdg_cache / "sccache"),
+            (
+                Path(environ["PRE_COMMIT_HOME"]).expanduser()
+                if environ.get("PRE_COMMIT_HOME")
+                else (xdg_cache / "pre-commit")
+            ),
+            (
+                Path(environ["ZIG_GLOBAL_CACHE_DIR"]).expanduser()
+                if environ.get("ZIG_GLOBAL_CACHE_DIR")
+                else (xdg_cache / "zig")
+            ),
+            xdg_cache / "bazel",
+            xdg_cache / "vcpkg",
+            home / ".nuget" / "packages",
+            xdg_cache / "ruff",
+            xdg_cache / "mypy",
         ]
         if not (home / ".npm" / "_cacache").exists() and (home / ".npm").exists():
             cands.append(home / ".npm")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "weightsweep"
-version = "0.4.0"
+version = "0.5.0"
 description = "Zero-dependency cross-ecosystem local AI/ML model and developer cache auditor, hardlink-aware physical space calculator, and safe reclaimer CLI."
 readme = "README.md"
 license = "MIT"

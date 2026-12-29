@@ -456,6 +456,30 @@ class AdaptersAndDuplicatesTests(unittest.TestCase):
             jit_items = [it for it in rep.items if it.kind == "jit_cache"]
             self.assertGreaterEqual(len(jit_items), 2)
 
+    def test_v050_compiler_and_build_caches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for rel, payload in (
+                (".cache/ccache/obj1.o", b"CC" * 2000),
+                (".cache/sccache/obj2.o", b"SC" * 2000),
+                (".cache/pre-commit/repo1/hook", b"PC" * 2000),
+                (".cache/bazel/_bazel_user/cache.bin", b"BZ" * 2000),
+                (".cache/zig/o/mod.o", b"ZG" * 2000),
+                (".nuget/packages/pkg/1.0/a.nupkg", b"NG" * 2000),
+            ):
+                p = base / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(payload)
+
+            rep, _ = run_scan(
+                targets="ccache,sccache,pre-commit,bazel,zig,nuget",
+                custom_roots=[base],
+                detect_locks=False,
+            )
+            paths = " ".join(it.path for it in rep.items)
+            for expected in ("ccache", "sccache", "pre-commit", "bazel", "zig", ".nuget"):
+                self.assertIn(expected, paths)
+
 
 if __name__ == "__main__":
     unittest.main()
