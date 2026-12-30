@@ -5,6 +5,11 @@ All notable changes to `weightsweep` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-30
+
+### Added
+- **Expanded ML & Desktop Dev Caches (`--target dev`, aliases `wandb`, `electron`, `cypress`, `node-gyp`, `mypy`)**: Added W&B artifact/temp caches (`WANDB_CACHE_DIR` / `~/.cache/wandb` and `WANDB_ARTIFACT_DIR` / `~/.local/share/wandb/artifacts`), Electron (`~/.cache/electron`, `~/.cache/electron-builder`), Cypress (`~/.cache/Cypress`), and `node-gyp` (`~/.cache/node-gyp`).
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

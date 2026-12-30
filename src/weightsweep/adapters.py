@@ -140,6 +140,11 @@ def parse_targets(raw: str | None) -> list[str]:
         "vcpkg": "dev",
         "nuget": "dev",
         "ruff": "dev",
+        "mypy": "dev",
+        "wandb": "dev",
+        "electron": "dev",
+        "cypress": "dev",
+        "node-gyp": "dev",
     }
     chosen: list[str] = []
     for part in raw.split(","):
@@ -303,6 +308,12 @@ def discover_ecosystem_roots(
                         b / ".cache" / "ruff",
                         b / ".cache" / "mypy",
                         b / ".cache" / "puppeteer",
+                        b / ".cache" / "wandb",
+                        b / ".local" / "share" / "wandb" / "artifacts",
+                        b / ".cache" / "electron",
+                        b / ".cache" / "electron-builder",
+                        b / ".cache" / "Cypress",
+                        b / ".cache" / "node-gyp",
                     ]
                 )
         deduped = _dedup_existing_or_candidate_paths(cands)
@@ -514,6 +525,16 @@ def discover_ecosystem_roots(
             home / ".nuget" / "packages",
             xdg_cache / "ruff",
             xdg_cache / "mypy",
+            Path(environ["WANDB_CACHE_DIR"]).expanduser() if environ.get("WANDB_CACHE_DIR") else (xdg_cache / "wandb"),
+            (
+                Path(environ["WANDB_ARTIFACT_DIR"]).expanduser()
+                if environ.get("WANDB_ARTIFACT_DIR")
+                else (home / ".local" / "share" / "wandb" / "artifacts")
+            ),
+            xdg_cache / "electron",
+            xdg_cache / "electron-builder",
+            xdg_cache / "Cypress",
+            xdg_cache / "node-gyp",
         ]
         if not (home / ".npm" / "_cacache").exists() and (home / ".npm").exists():
             cands.append(home / ".npm")
