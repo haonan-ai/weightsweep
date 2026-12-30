@@ -9,7 +9,11 @@
 
 **Zero-dependency, cross-ecosystem local AI/ML model & developer cache auditor, hardlink-aware physical space calculator, and safe reclaimer CLI.**
 
-`weightsweep` inspects **HuggingFace Hub & Xet, Ollama, LM Studio, llama.cpp, ComfyUI, PyTorch / vLLM / SGLang / Triton / CUDA JIT, Conda / Mamba, `uv`, `pip`, and dev package caches** on **Linux desktops, headless SSH servers, macOS, and Windows**—revealing orphaned content-addressed blobs, interrupted shards, cross-ecosystem duplicate weights (up to 64 GB), and the **true physical disk bytes** you will actually get back.
+`weightsweep` covers **two clean storage pillars across 30+ ecosystems** on **Linux desktops, headless SSH workstations, macOS, and Windows**:
+- **AI/ML Weights & Runtime Caches**: HuggingFace Hub & Xet, Ollama, LM Studio, llama.cpp, ComfyUI, PyTorch / vLLM / SGLang / Triton / CUDA JIT / CuPy / Numba / JAX / KaggleHub / MLX.
+- **Full-Stack Developer & Build Caches**: Conda / Mamba, `uv`, `pip`, Poetry, npm / pnpm / Bun / Deno, Go, Cargo, `mise`, Gradle / Maven, Playwright, and more.
+
+It reveals orphaned content-addressed blobs, interrupted shards, cross-ecosystem duplicate weights (up to 64 GB), and the **true physical disk bytes** you will actually get back (with `--markdown`, `--json`, and strict-CSP `--html` reports).
 
 ---
 
@@ -87,7 +91,7 @@ Health & Orphan Audit Findings (12):
 
 | Command | Purpose |
 | :--- | :--- |
-| `weightsweep scan [--target hf,ollama,...] [--json] [--html report.html]` | Fast cross-ecosystem inventory showing Logical, True Physical, Hardlink-Shared, and Safe/Max Reclaimable sizes. |
+| `weightsweep scan [--target hf,ollama,...] [--markdown] [--json] [--html report.html]` | Fast cross-ecosystem inventory showing Logical, True Physical, Hardlink-Shared, and Safe/Max Reclaimable sizes. |
 | `weightsweep audit [--warn-over 200G] [--fail-on-findings]` | Deep semantic audit for orphan blobs, partial shards, broken links, cross-tool duplicates, and CI/cron disk budget alerts (exits `2` when exceeded). |
 | `weightsweep clean [--safe-only]` | **Dry-run preview** of zero-risk garbage (orphan blobs, `.incomplete`, `*-partial`, broken symlinks, superseded HF revisions, orphaned `uv/.tmp*`, leftover Conda `.conda`/`.tar.bz2` tarballs). |
 | `weightsweep clean --max-size 80G --keep "llama3.1*" --apply` | Deterministic **Two-Stage LRU budget eviction** (cleans `safe` garbage first, then oldest unused `cache` items until physical footprint `<= 80 GiB`), skipping locked PIDs and whitelisted models. |

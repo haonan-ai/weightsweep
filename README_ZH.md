@@ -7,9 +7,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg)](https://www.python.org)
 
-**零第三方依赖、跨生态本地大模型（AI/ML）与研发缓存语义审计、硬链接真实物理空间核算及安全回收 CLI 工具。**
+**零第三方依赖、跨生态本地大模型（AI/ML）与全栈研发缓存语义审计、硬链接真实物理空间核算及安全回收 CLI 工具。**
 
-`weightsweep` 专为 **Linux 工作站、无头 SSH 服务器、macOS 与 Windows** 设计，一键扫描并深度审计 **HuggingFace Hub & Xet、Ollama、LM Studio、llama.cpp、ComfyUI、PyTorch / vLLM / SGLang / Triton / CUDA JIT、Conda / Mamba（含新版 `pkgs/https/` 镜像嵌套目录）、`uv`、`pip`** 等本地缓存，精准揪出**孤立权重块（orphan blobs）、中断下载分片、跨工具重复大模型（支持至 64 GB），以及剔除硬链接假象后的真实可释放物理磁盘空间**。
+`weightsweep` 专为 **Linux 工作站、无头 SSH 主机、macOS 与 Windows** 设计，统一覆盖 **30+ 生态的两大核心存储柱**：
+- **AI/ML 模型权重与运行时缓存**：HuggingFace Hub & Xet、Ollama、LM Studio、llama.cpp、ComfyUI、PyTorch / vLLM / SGLang / Triton / CUDA JIT / CuPy / Numba / JAX / KaggleHub / MLX；
+- **全栈研发与包管理缓存**：Conda / Mamba（含新版 `pkgs/https/` 镜像嵌套目录）、`uv`、`pip`、Poetry、npm / pnpm / Bun / Deno、Go、Cargo、`mise`、Gradle / Maven、Playwright 等。
+
+一键揪出**孤立权重块（orphan blobs）、中断下载分片、跨工具重复大模型（支持至 64 GB），以及剔除硬链接假象后的真实可释放物理磁盘空间**（支持 `--markdown`、`--json` 与零外链离线 `--html` 报告）。
 
 ---
 
@@ -58,7 +62,7 @@ python3 weightsweep.pyz audit
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `weightsweep scan [--target hf,ollama,...] [--json] [--html report.html]` | 全局汇总各生态缓存的逻辑大小、真实物理占用、硬链接共享大小及零风险/最大可回收物理空间。 |
+| `weightsweep scan [--target hf,ollama,...] [--markdown] [--json] [--html report.html]` | 全局汇总各生态缓存的逻辑大小、真实物理占用、硬链接共享大小及零风险/最大可回收物理空间。 |
 | `weightsweep audit [--warn-over 200G] [--fail-on-findings]` | 深度检测孤立 blob、中断分片、损坏软链、跨工具重复权重与磁盘预算超限告警（超限返回退出码 `2`，便于接入 cron/CI）。 |
 | `weightsweep clean [--safe-only]` | **默认 Dry-Run 零副作用预览**：仅筛选零风险垃圾（孤儿 blob、`.incomplete`、`*-partial`、损坏软链、过时 HF 快照、残留 `uv/.tmp*` 与 `.conda`/`.tar.bz2` 压缩包）。 |
 | `weightsweep clean --max-size 80G --keep "llama3.1*" --apply` | **两阶段确定性 LRU 磁盘预算清理**：先清零风险垃圾，再按最久未使用顺序淘汰旧缓存直至物理占用 `<= 80 GiB`，自动跳过活跃进程锁与白名单模型。 |
