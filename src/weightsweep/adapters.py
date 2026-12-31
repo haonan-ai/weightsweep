@@ -145,6 +145,11 @@ def parse_targets(raw: str | None) -> list[str]:
         "electron": "dev",
         "cypress": "dev",
         "node-gyp": "dev",
+        "rattler": "dev",
+        "pixi": "dev",
+        "turbo": "dev",
+        "pipx": "dev",
+        "jetbrains": "dev",
     }
     chosen: list[str] = []
     for part in raw.split(","):
@@ -314,6 +319,10 @@ def discover_ecosystem_roots(
                         b / ".cache" / "electron-builder",
                         b / ".cache" / "Cypress",
                         b / ".cache" / "node-gyp",
+                        b / ".cache" / "rattler",
+                        b / ".cache" / "turbo",
+                        b / ".cache" / "pipx",
+                        b / ".cache" / "JetBrains",
                     ]
                 )
         deduped = _dedup_existing_or_candidate_paths(cands)
@@ -535,6 +544,12 @@ def discover_ecosystem_roots(
             xdg_cache / "electron-builder",
             xdg_cache / "Cypress",
             xdg_cache / "node-gyp",
+            Path(environ["RATTLER_CACHE_DIR"]).expanduser()
+            if environ.get("RATTLER_CACHE_DIR")
+            else (xdg_cache / "rattler"),
+            xdg_cache / "turbo",
+            xdg_cache / "pipx",
+            xdg_cache / "JetBrains",
         ]
         if not (home / ".npm" / "_cacache").exists() and (home / ".npm").exists():
             cands.append(home / ".npm")
